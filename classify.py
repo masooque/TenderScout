@@ -56,6 +56,19 @@ def keyword_score(text: str) -> tuple[int, list[str], list[str]]:
     return score, hits, cats
 
 
+_NAMED_AI = re.compile(
+    r"\b(?:artificial\s+intelligence|AI|AI/ML|machine\s+learning)\b[\w\s\-/,()]{0,40}?\b(?:platform|systems?|inferenc\w*|detection|assistant|"
+    r"as\s+a\s+service|services?|analytics|models?|solution|software|engine|chatbot|recognition)\b"
+    r"|\b(?:platform|systems?|servers?|compute|infrastructure)\s+for\s+(?:AI|artificial\s+intelligence)\b", re.I)
+
+
+def named_ai(text: str) -> bool:
+    """True when the title itself names an AI product or service (and none of the trap patterns apply)."""
+    if any(re.search(pat, text, flags) for pat, _, flags in NEGATIVE):
+        return False
+    return bool(_NAMED_AI.search(text))
+
+
 SYSTEM = """You screen Indian government tenders for an AI solutions team.
 
 Answer is_ai = true when the tender asks for any AI capability as a named deliverable, even if most of the
@@ -162,6 +175,15 @@ class Classifier:
             try:
                 res = self._llm(t, doc_text)
                 res["is_ai"] = bool(res.get("is_ai")) and res["confidence"] >= float(self.cfg.get("min_confidence", 0.6))
+                if not res["is_ai"] and named_ai(text):
+                    # Small models sometimes call a named AI product "just hardware". A title that names an AI
+                    # deliverable outright (AI platform, AI inferencing system, AI detection system) stays in.
+                    res["is_ai"] = True
+                    res["confidence"] = max(res["confidence"], 0.7)
+                    res["fit"] = max(int(res.get("fit") or 0), 55)
+                    res["categories"] = res.get("categories") or cats or ["infra"]
+                    res["reason"] = "The title names an AI deliverable. " + str(res.get("reason") or "")
+                    res["override"] = "named_ai"
                 if res["is_ai"] and not res["categories"]:
                     res["categories"] = cats or ["pred"]
                 return {**base, **res, "method": f"llm:{self.ollama['model']}", "stage": "llm"}
